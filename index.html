@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Run - Clone</title>
+  <style>
+    body {
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      background-color: #f4f4f4;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+    canvas {
+      background-color: #34495e;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="400" height="400"></canvas>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    // --- Web Audio API Sound Effects ---
+    let audioCtx;
+    function getAudioCtx() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    function playDashSound() {
+      const ac = getAudioCtx();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(300, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(800, ac.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.15, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ac.currentTime + 0.12);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.12);
+    }
+
+    function playSpawnSound() {
+      const ac = getAudioCtx();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(220, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(160, ac.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.08, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.08);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.08);
+    }
+
+    function playGameOverSound() {
+      const ac = getAudioCtx();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(300, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(70, ac.currentTime + 0.45);
+      gain.gain.setValueAtTime(0.18, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.45);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.45);
+    }
+
+    // --- High Score Storage ---
+    const HIGH_SCORE_KEY = 'runCloneHighScore';
+    let highScore = Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
+
+    // --- Game State ---
+    const DASH_DURATION = 0.15; // seconds
+    const DASH_COOLDOWN = 1.5;  // seconds
+    const DASH_MULTIPLIER = 3;
+
+    let player, enemies, score, gameOver, spawnTimer, lastTime, keys;
+
+    function init() {
+      player = {
+        x: 190,
+        y: 190,
+        size: 20,
+        speed: 220,
+        dashTimer: 0,
+        dashCooldown: 0
+      };
+      enemies = [];
+      score = 0;
+      gameOver = false;
+      spawnTimer = 0;
+      lastTime = performance.now();
+      keys = {};
+      spawnEnemy(false);
+      requestAnimationFrame(loop);
+    }
+
+    function spawnEnemy(withSound = true) {
+      const size = 16;
+      const edge = Math.floor(Math.random() * 4);
+      let x, y;
+      if (edge === 0) { x = Math.random() * canvas.width; y = -size; }
+      else if (edge === 1) { x = Math.random() * canvas.width; y = canvas.height; }
+      else if (edge === 2) { x = -size; y = Math.random() * canvas.height; }
+      else { x = canvas.width; y = Math.random() * canvas.height; }
+
+      enemies.push({
+        x,
+        y,
+        size,
+        speed: 75 + Math.random() * 45
+      });
+
+      if (withSound) playSpawnSound();
+    }
+
+    function isColliding(a, b) {
+      return (
+        a.x < b.x + b.size &&
+        a.x + a.size > b.x &&
+        a.y < b.y + b.size &&
+        a.y + a.size > b.y
+      );
+    }
+
+    function triggerDash() {
+      if (player.dashCooldown <= 0 && !gameOver) {
+        player.dashTimer = DASH_DURATION;
+        player.dashCooldown = DASH_COOLDOWN;
+        playDashSound();
+      }
+    }
+
+    function update(dt) {
+      if (gameOver) return;
+
+      // Update dash timers
+      if (player.dashTimer > 0) player.dashTimer = Math.max(0, player.dashTimer - dt);
+      if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+
+      const currentSpeed = player.dashTimer > 0
+        ? player.speed * DASH_MULTIPLIER
+        : player.speed;
+
+      // Player movement (Arrow keys or WASD)
+      let dx = 0, dy = 0;
+      if (keys['ArrowUp'] || keys['KeyW']) dy -= 1;
+      if (keys['ArrowDown'] || keys['KeyS']) dy += 1;
+      if (keys['ArrowLeft'] || keys['KeyA']) dx -= 1;
+      if (keys['ArrowRight'] || keys['KeyD']) dx += 1;
+
+      if (dx !== 0 || dy !== 0) {
+        const len = Math.hypot(dx, dy);
+        player.x += (dx / len) * currentSpeed * dt;
+        player.y += (dy / len) * currentSpeed * dt;
+      }
+
+      // Keep player inside arena
+      player.x = Math.max(0, Math.min(canvas.width - player.size, player.x));
+      player.y = Math.max(0, Math.min(canvas.height - player.size, player.y));
+
+      // Score increases with survival time
+      score += dt;
+
+      // Spawn a new enemy periodically (gets faster over time)
+      spawnTimer += dt;
+      const spawnInterval = Math.max(0.7, 2.5 - score * 0.05);
+      if (spawnTimer >= spawnInterval) {
+        spawnEnemy(true);
+        spawnTimer = 0;
+      }
+
+      // Move enemies toward player
+      for (const e of enemies) {
+        const ex = player.x - e.x;
+        const ey = player.y - e.y;
+        const dist = Math.hypot(ex, ey) || 1;
+        e.x += (ex / dist) * e.speed * dt;
+        e.y += (ey / dist) * e.speed * dt;
+
+        if (isColliding(player, e)) {
+          gameOver = true;
+          playGameOverSound();
+          const finalScore = Math.floor(score);
+          if (finalScore > highScore) {
+            highScore = finalScore;
+            localStorage.setItem(HIGH_SCORE_KEY, String(highScore));
+          }
+        }
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (gameOver) {
+        ctx.fillStyle = '#ecf0f1';
+        ctx.textAlign = 'center';
+        ctx.font = '32px sans-serif';
+        ctx.fillText('game over', canvas.width / 2, 115);
+
+        ctx.font = '24px sans-serif';
+        ctx.fillText(`score: ${Math.floor(score)}`, canvas.width / 2, 175);
+
+        ctx.fillStyle = '#f1c40f';
+        ctx.font = '18px sans-serif';
+        ctx.fillText(`best: ${highScore}`, canvas.width / 2, 210);
+
+        ctx.fillStyle = '#ecf0f1';
+        ctx.font = '20px sans-serif';
+        ctx.fillText('press UP or W', canvas.width / 2, 275);
+        ctx.fillText('to restart', canvas.width / 2, 305);
+        return;
+      }
+
+      // Draw player (teal while dashing, yellow otherwise)
+      ctx.fillStyle = player.dashTimer > 0 ? '#1abc9c' : '#f1c40f';
+      ctx.fillRect(player.x, player.y, player.size, player.size);
+
+      // Draw enemies
+      ctx.fillStyle = '#e74c3c';
+      for (const e of enemies) {
+        ctx.fillRect(e.x, e.y, e.size, e.size);
+      }
+
+      // Draw score & best
+      ctx.fillStyle = '#ecf0f1';
+      ctx.textAlign = 'left';
+      ctx.font = '18px sans-serif';
+      ctx.fillText(`score: ${Math.floor(score)}`, 12, 26);
+
+      ctx.textAlign = 'right';
+      ctx.font = '14px sans-serif';
+      ctx.fillStyle = '#bdc3c7';
+      ctx.fillText(`best: ${highScore}`, canvas.width - 12, 24);
+
+      // Draw dash cooldown bar
+      const barWidth = 80;
+      const barHeight = 6;
+      const readyRatio = 1 - (player.dashCooldown / DASH_COOLDOWN);
+      ctx.fillStyle = 'rgba(236, 240, 241, 0.25)';
+      ctx.fillRect(12, 36, barWidth, barHeight);
+      ctx.fillStyle = readyRatio >= 1 ? '#1abc9c' : '#95a5a6';
+      ctx.fillRect(12, 36, barWidth * readyRatio, barHeight);
+    }
+
+    function loop(now) {
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      update(dt);
+      draw();
+
+      if (!gameOver) {
+        requestAnimationFrame(loop);
+      }
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.code === 'Space') {
+        triggerDash();
+        return;
+      }
+      if (gameOver && (e.code === 'ArrowUp' || e.code === 'KeyW')) {
+        init();
+        return;
+      }
+      keys[e.code] = true;
+    });
+
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    init();
+  </script>
+</body>
+</html>
